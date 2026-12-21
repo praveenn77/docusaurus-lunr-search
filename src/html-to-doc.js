@@ -47,7 +47,7 @@ function* scanDocuments({ path, url }) {
     return
   }
   const pageTitle = toText(pageTitleElement)
-  const sectionHeaders = getSectionHeaders(markdown)
+  const { sectionHeaders, intro } = getSectionHeaders(markdown, pageTitleElement)
 
   const keywords = selectAll('meta[name="keywords"]', hast)
     .reduce((acc, metaNode) => {
@@ -75,8 +75,7 @@ function* scanDocuments({ path, url }) {
     type: 0,
     sectionRef: '#',
     url,
-    // If there is no sections then push the complete content under page title
-    content: sectionHeaders.length === 0 ? getContent(markdown) : '',
+    content: sectionHeaders.length === 0 ? getContent(markdown) : intro,
     keywords,
     version
   }
@@ -87,7 +86,7 @@ function* scanDocuments({ path, url }) {
       title,
       type: 1,
       pageTitle,
-      url: `${url}#${ref}`,
+      url: ref ? `${url}#${ref}` : url,
       content,
       version,
       tagName
@@ -105,18 +104,23 @@ function getContent(element) {
     .replace(/"/g, '&quot;')
 }
 
-function getSectionHeaders(element) {
-  const isHeadingNodeTest = ({ tagName }) => ['h2', 'h3'].includes(tagName)
+function getSectionHeaders(element, pageTitleElement) {
+  const isHeadingNodeTest = ({ tagName }) =>
+    ['h2', 'h3', 'h4', 'h5', 'h6'].includes(tagName)
   const shouldIndexChildrenTest = ({ properties }) =>
     properties && properties.dataSearchChildren
 
   const headerDocs = []
+  const page = { content: '' }
 
   const trackHeadingNode = (node) => {
     const ref = select('.anchor', node)
+    const deep = ['h4', 'h5', 'h6'].includes(node.tagName)
     const searchDoc = {
       title: toText(node).replace(/^#+/, '').replace(/#$/, ''),
-      ref: ref ? ref.properties.id : '#',
+      ref: deep
+        ? ref?.properties.id || node.properties.id
+        : ref ? ref.properties.id : '#',
       tagName: node.tagName || '#',
       content: ''
     }
@@ -127,7 +131,7 @@ function getSectionHeaders(element) {
   function traverseNodeAndIndex(
     element,
     isIndexingChildren = false,
-    searchDoc = null
+    searchDoc = page
   ) {
 
 
@@ -138,7 +142,10 @@ function getSectionHeaders(element) {
         traverseNodeAndIndex(node, true, searchDoc)
       } else if (isIndexingChildren && node.children && node.tagName !== 'p') {
         traverseNodeAndIndex(node, true, searchDoc)
-      } else if (searchDoc) {
+      } else if (node.tagName === 'header' && searchDoc === page) {
+        const children = node.children.filter((child) => child !== pageTitleElement)
+        page.content += `${getContent({ ...node, children })} `
+      } else if (node !== pageTitleElement) {
         searchDoc.content +=  `${getContent(node)} `
       }
     }
@@ -146,7 +153,7 @@ function getSectionHeaders(element) {
 
   traverseNodeAndIndex(element)
 
-  return headerDocs;
+  return { sectionHeaders: headerDocs, intro: page.content }
 }
 
 function processFile(file) {
